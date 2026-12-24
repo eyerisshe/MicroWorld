@@ -143,13 +143,13 @@ class FullCodexPacketTests(unittest.TestCase):
         self.plan = {"schema_version": 1, "query": "Review the frozen region mask.", "source_digest": "slide",
                      "model": "test-model", "output_format": "Return regions.", "transport": "codex_packet",
                      "views": views, "initial_views": ["overview"], "additional_view_budget": 1,
-                     "runs": {"agent-1": {"arm": "agent_only"}, "plain-1": {"arm": "plain"},
-                              "plain-2": {"arm": "plain"}, "full-1": {"arm": "full", "paired_plain": "plain-1"}},
+                     "runs": {"agent-1": {"arm": "agent_only"}, "mo-1": {"arm": "model_only"},
+                              "mo-2": {"arm": "model_only"}, "full-1": {"arm": "full", "paired_model_only": "mo-1"}},
                      "codex_packet": {"codex_version": "codex-cli test", "codex_sha256": filehash(self.codex),
                                       "reasoning_effort": "high", "protected_paths": [str(self.reference)]}}
         benchmark.init(self.root, self.plan)
 
-    def seal_plain(self, run):
+    def seal_model_only(self, run):
         method = self.base / f"method-{run}"
         method.mkdir()
         benchmark.write_new(method / "method_plan.frozen.json", {"plan": {"benchmark_session": {
@@ -157,9 +157,17 @@ class FullCodexPacketTests(unittest.TestCase):
             "source_digest": self.plan["source_digest"]}})
         result = method / "result.json"
         benchmark.write_new(result, {"worker-prediction": run})
+        prediction_ref = method / "prediction_ref.json"
+        worker_ref = method / "worker_ref.json"
+        benchmark.write_new(prediction_ref, benchmark.ref(method, result))
+        benchmark.write_new(worker_ref, {})
         with (patch.object(benchmark, "verify_result", return_value={"status": "INFERENCE_BOUND"}),
               patch.object(benchmark, "require_task_intake", return_value={"region_proposal_required": False})):
-            benchmark.seal_plain(self.root, run, method, benchmark.ref(method, result), {}, None)
+            self.assertEqual(benchmark.main([
+                "seal-model-only", "--root", str(self.root), "--run", run,
+                "--method-run", str(method), "--prediction-ref", str(prediction_ref),
+                "--worker-ref", str(worker_ref),
+            ]), 0)
         return method
 
     def predict(self, run, execute, *, logged_in=True):
@@ -174,12 +182,12 @@ class FullCodexPacketTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError, "Cannot read evidence sealed.json"):
             self.predict("full-1", execute)
         execute.assert_not_called()
-        method = self.seal_plain("plain-1")
-        self.seal_plain("plain-2")
+        method = self.seal_model_only("mo-1")
+        self.seal_model_only("mo-2")
 
         def execute(codex, sandbox, directory, plan, images, metadata, remaining, budget):
-            self.assertEqual(json.loads(plan["paired_plain_prediction"]), {"worker-prediction": "plain-1"})
-            self.assertNotIn("plain-2", json.dumps(plan))
+            self.assertEqual(json.loads(plan["paired_plain_prediction"]), {"worker-prediction": "mo-1"})
+            self.assertNotIn("mo-2", json.dumps(plan))
             self.assertEqual(metadata[0]["mpp"], [.5, .5])
             self.assertIn(str(method), (directory / "isolation.sb").read_text())
             self.assertIn(str(self.root), (directory / "isolation.sb").read_text())
@@ -188,9 +196,9 @@ class FullCodexPacketTests(unittest.TestCase):
 
         self.predict("full-1", execute)
         seal = benchmark.read_seal(self.root, "full-1")
-        baseline = benchmark.read_seal(self.root, "plain-1")
+        baseline = benchmark.read_seal(self.root, "mo-1")
         self.assertEqual(seal["paired_plain_sha256"], baseline["prediction"]["sha256"])
-        self.assertEqual(seal["paired_plain_seal_sha256"], filehash(self.root / "plain-1" / benchmark.SEAL))
+        self.assertEqual(seal["paired_plain_seal_sha256"], filehash(self.root / "mo-1" / benchmark.SEAL))
         self.assertEqual(seal["transport"], "codex_packet")
         self.assertEqual(seal["views"], ["overview", "detail"])
         agent = Mock(return_value=("fresh-agent", {"prediction": {"regions": []}}))
@@ -199,12 +207,12 @@ class FullCodexPacketTests(unittest.TestCase):
         benchmark.verify_study_snapshot(self.root, self.plan, benchmark.digest(self.plan), None)
         seal["paired_plain_sha256"] = "different-prediction"
         (self.root / "full-1" / benchmark.SEAL).write_text(json.dumps(seal))
-        with self.assertRaisesRegex(GateError, "does not bind its verified paired Plain"):
+        with self.assertRaisesRegex(GateError, "does not bind its verified paired Model-Only"):
             benchmark.verify_study_snapshot(self.root, self.plan, benchmark.digest(self.plan), None)
 
     def test_signed_out_cli_stops_before_prediction_and_no_hosted_fallback(self):
-        self.seal_plain("plain-1")
-        self.seal_plain("plain-2")
+        self.seal_model_only("mo-1")
+        self.seal_model_only("mo-2")
         execute = Mock()
         with self.assertRaisesRegex(GateError, "local Codex CLI needs its existing ChatGPT sign-in"):
             self.predict("full-1", execute, logged_in=False)
@@ -230,7 +238,7 @@ class FullCodexPacketTests(unittest.TestCase):
         self.assertFalse((self.base / "unprotected-evaluation").exists())
 
     def test_modified_retained_view_is_rejected_before_model_call(self):
-        self.seal_plain("plain-1")
+        self.seal_model_only("mo-1")
         (self.assets / "overview.png").write_bytes(b"changed image")
         execute = Mock()
         with self.assertRaisesRegex(ValueError, "Captured pixels changed"):
@@ -246,10 +254,10 @@ class FullCodexPacketTests(unittest.TestCase):
         self.plan["codex_packet"] = config
         self.root = root
         benchmark.init(self.root, self.plan)
-        self.seal_plain("plain-1")
+        self.seal_model_only("mo-1")
         execute = Mock(return_value=("manual-full", {"prediction": {"regions": []}}))
         self.predict("full-1", execute)
-        self.assertEqual(json.loads(execute.call_args.args[3]["paired_plain_prediction"]), {"worker-prediction": "plain-1"})
+        self.assertEqual(json.loads(execute.call_args.args[3]["paired_plain_prediction"]), {"worker-prediction": "mo-1"})
         self.assertEqual(benchmark.read_seal(self.root, "full-1")["views"], ["overview"])
 
     def test_codex_invocation_contains_pair_as_data_and_disables_tools(self):
@@ -267,6 +275,7 @@ class FullCodexPacketTests(unittest.TestCase):
         self.assertIn("--ignore-user-config", command)
         self.assertIn('mcp_servers={}', command)
         self.assertIn('web_search="disabled"', command)
+        self.assertIn("Frozen Model-Only prediction for this pair", run.call_args.kwargs["input"])
         self.assertIn('{"mask":"paired"}', run.call_args.kwargs["input"])
         self.assertNotIn('{"mask":"paired"}', " ".join(command))
         self.assertIsNone(run.call_args.kwargs["timeout"])

@@ -242,14 +242,14 @@ def verify(root, frozen, registry, arm):
     size, mpp = raster["size"], raster["mpp"]
     shape = tuple(reversed(size))
     baseline_path = root / PLAIN_RECORD
-    plain = read(baseline_path)
-    need(isinstance(plain, dict) and plain.get("schema_version") == 1
-         and plain.get("plan_sha256") == frozen["plan_sha256"],
-         "Plain region proposal must bind the frozen method plan")
-    worker_ref = plain.get("worker")
-    verify_result(root, plain.get("result"), worker_ref, registry)
+    baseline = read(baseline_path)
+    need(isinstance(baseline, dict) and baseline.get("schema_version") == 1
+         and baseline.get("plan_sha256") == frozen["plan_sha256"],
+         "Model-Only region proposal must bind the frozen method plan")
+    worker_ref = baseline.get("worker")
+    verify_result(root, baseline.get("result"), worker_ref, registry)
     worker_path = receipt(root, worker_ref)
-    raw_path = receipt(root, plain.get("grids"))
+    raw_path = receipt(root, baseline.get("grids"))
     need(raw_path.is_relative_to(worker_path.parent)
          and read(worker_path)["output_files"].get(raw_path.relative_to(worker_path.parent).as_posix()) == filehash(raw_path),
          "Raw region proposal grids must be verified model-worker outputs")
@@ -264,13 +264,13 @@ def verify(root, frozen, registry, arm):
                 a, b, va, vb, raster["cutoff"], raster.get("review_cutoff"))
         else:
             support, blend, scores, mask, recovery = proposal_scores(a, b, va, vb, mpp)
-    with np.load(receipt(root, plain.get("layers")), allow_pickle=False) as layers:
+    with np.load(receipt(root, baseline.get("layers")), allow_pickle=False) as layers:
         check_scores(raster_array(layers, "blend", shape), blend,
                      "model score blend" if direct_scores else "pre-smoothing blend")
         check_scores(raster_array(layers, "scores", shape), scores,
-                     "Plain model" if direct_scores else "Plain contextual")
-    unmarked = read_rgb(receipt(root, plain.get("unmarked")), "JPEG", size)
-    verify_images(root, plain, unmarked, scores, support, mask)
+                     "Model-Only" if direct_scores else "Model-Only contextual")
+    unmarked = read_rgb(receipt(root, baseline.get("unmarked")), "JPEG", size)
+    verify_images(root, baseline, unmarked, scores, support, mask)
     outcome = {"status": "PLAIN_REGION_PROPOSAL_VERIFIED", "plan_sha256": frozen["plan_sha256"],
                "plain_sha256": filehash(baseline_path), "plain_pixels": int(mask.sum()),
                "recovery_candidates": int(recovery.sum())}
@@ -281,7 +281,7 @@ def verify(root, frozen, registry, arm):
     reviewed = read(full_path)
     need(isinstance(reviewed, dict) and reviewed.get("schema_version") == 1
          and receipt(root, reviewed.get("baseline")) == baseline_path.resolve(),
-         "Full Harness must bind the exact frozen Plain region proposal")
+         "Full Harness must bind the exact frozen Model-Only region proposal")
     routed = require_task_intake(frozen["plan"], root)
     slide_sha = routed["source_digest"] if routed["source_kind"] == "virtual_slide" else None
     covered, detailed, trims, additions = review_coverage(root, reviewed, raster, slide_sha)
@@ -290,9 +290,9 @@ def verify(root, frozen, registry, arm):
         need(uncovered == 0, f"Full Harness review incomplete: {uncovered} requested pixels unsurveyed")
         eligible_additions = recovery if direct_scores else support & ~mask & (blend >= CUTOFF)
     else:
-        uncovered_plain, uncovered_recovery = int((mask & ~covered).sum()), int((recovery & ~covered).sum())
-        need(not (uncovered_plain or uncovered_recovery),
-             f"Full Harness review incomplete: {uncovered_plain} Plain and {uncovered_recovery} recovery pixels unreviewed")
+        uncovered_baseline, uncovered_recovery = int((mask & ~covered).sum()), int((recovery & ~covered).sum())
+        need(not (uncovered_baseline or uncovered_recovery),
+             f"Full Harness review incomplete: {uncovered_baseline} proposed and {uncovered_recovery} recovery pixels unreviewed")
         eligible_additions = recovery
     with np.load(receipt(root, reviewed.get("layers")), allow_pickle=False) as layers:
         excluded = raster_array(layers, "excluded", shape, mask=True)
@@ -302,8 +302,8 @@ def verify(root, frozen, registry, arm):
              "Additions need model-supported pixels and a reviewed add decision")
         reviewed_scores = scores.copy()
         reviewed_scores[added] = blend[added]
-        check_scores(raster_array(layers, "scores", shape), reviewed_scores, "Full reviewed")
-    need(receipt(root, reviewed.get("heatmap")) != receipt(root, plain.get("heatmap")),
+        check_scores(raster_array(layers, "scores", shape), reviewed_scores, "Full Harness")
+    need(receipt(root, reviewed.get("heatmap")) != receipt(root, baseline.get("heatmap")),
          "Full Harness requires a separate continuous heatmap file")
     verify_images(root, reviewed, unmarked, reviewed_scores, support & ~excluded, (mask & ~excluded) | added)
     return {**outcome, "status": "FULL_REGION_PROPOSAL_VERIFIED", "full_sha256": filehash(full_path),

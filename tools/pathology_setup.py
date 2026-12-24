@@ -51,19 +51,19 @@ def task_intake(request):
     ))
     workflow = request.get('workflow')
     full_requested = workflow in ('full_harness', 'gated_harness') or bool(re.search(
-        r'\bfull[-_ ]harness\b', query, re.IGNORECASE
+        r'(?i:\bfull[-_ ]harness\b)|(?<![\w-])FH(?![\w-])', query
     ))
-    plain_only = workflow == 'plain_harness' or bool(re.search(
-        r'\b(?:plain[-_ ]harness|model[-_ ]only)\b', query, re.IGNORECASE
+    model_only = workflow in ('model_only', 'plain_harness') or bool(re.search(
+        r'(?i:\b(?:model[-_ ]only|plain[-_ ]harness)\b)|(?<![\w-])MO(?![\w-])', query
     ))
-    full_review = region_proposal and (full_requested or not plain_only)
+    full_review = region_proposal and (full_requested or not model_only)
     next_action = ('Declare every requested label in required_labels and record an independently supported model '
                    'and proposed method. Present the complete label inventory and obtain user approval before '
                    'checkpoint discovery. Review every label against the checkpoint, including target tissue, '
                    'geometry and validation. Present the checkpoint or adaptation choices and record the user '
                    'decision before fitting or acquiring model inputs.')
     if region_proposal:
-        next_action += ' Freeze the region-proposal plan and verify the Plain score raster, mask and heatmap.'
+        next_action += ' Freeze the region-proposal plan and verify the Model-Only score raster, mask and heatmap.'
     if full_review:
         next_action += ' Complete and verify Full Harness visual review before handing it off as complete.'
     return {'status':'MODEL_ROUTE_REQUIRED', 'pathology_workflow_required':True,

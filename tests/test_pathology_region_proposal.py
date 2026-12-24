@@ -30,10 +30,10 @@ class RegionProposalFixture(unittest.TestCase):
         self.registry.touch()
         plan, _ = fixture(self.root, self.registry)
         (self.root / "method_plan.frozen.json").unlink()
-        query = "Return a WSI heatmap in Plain and Full Harness"
+        query = "Return a WSI heatmap in Model-Only and Full Harness"
         self.request = dict(schema_version=1, query=query, source_kind="virtual_slide",
                             source_digest=plan["source_digest"], task_type="assessment",
-                            workflow="plain_harness", required_labels=["normal"])
+                            workflow="model_only", required_labels=["normal"])
         plan.update(query=query, purpose="baseline",
                     task_intake=evidence(self.root, "task_request.json", self.request),
                     inference_adapter=evidence(self.root, "adapter.py", "synthetic fixture"))
@@ -131,17 +131,30 @@ class RegionProposalFixture(unittest.TestCase):
 
 
 class RegionProposalTests(RegionProposalFixture):
-    def test_paired_intake_requires_full_even_when_starting_with_plain(self):
+    def test_paired_intake_requires_full_review_when_starting_with_model_only(self):
         self.assertTrue(task_intake(self.request)["region_proposal_full_review_required"])
-        self.assertFalse(task_intake({**self.request, "query": "Plain Harness heatmap only"})[
-            "region_proposal_full_review_required"])
+        for query, workflow, needs_review in (
+            ("Return a heatmap", "model_only", False),
+            ("Return a heatmap", "plain_harness", False),
+            ("Plain Harness heatmap only", None, False),
+            ("Model-Only heatmap", None, False),
+            ("MO heatmap", None, False),
+            ("Heatmap for slide MO-123", None, True),
+            ("MO and FH heatmaps", None, True),
+            ("Return a heatmap", "full_harness", True),
+        ):
+            with self.subTest(query=query, workflow=workflow):
+                routed = task_intake({**self.request, "query": query, "workflow": workflow})
+                self.assertEqual(routed["region_proposal_full_review_required"], needs_review)
         without_plan = {key: value for key, value in self.plan.items() if key != "region_proposal"}
         evidence(self.root, "no_region_plan.json", without_plan)
         with self.assertRaisesRegex(gate.GateError, "Freeze a region_proposal plan"):
             gate.freeze(self.root, self.root / "no_region_plan.json", self.registry)
 
-    def test_plain_passes_but_unreviewed_full_fails_cli_and_run_gate(self):
-        self.assertEqual(self.cli("--arm", "plain")[1]["status"], "PLAIN_REGION_PROPOSAL_VERIFIED")
+    def test_model_only_passes_but_unreviewed_full_fails_cli_and_run_gate(self):
+        for arm in ("model_only", "plain"):
+            with self.subTest(arm=arm):
+                self.assertEqual(self.cli("--arm", arm)[1]["status"], "PLAIN_REGION_PROPOSAL_VERIFIED")
         self.write_full([])
         code, result = self.cli()
         self.assertEqual(code, 1)
@@ -158,7 +171,7 @@ class RegionProposalTests(RegionProposalFixture):
     def test_review_requires_all_recovery_candidates_and_retained_images(self):
         y, x = np.where(self.mask)
         self.write_full([{**self.field, "core_px": [int(x.min()), int(y.min()), int(x.max() + 1), int(y.max() + 1)]}])
-        self.assertRegex(self.cli()[1]["reason"], r"0 Plain and [1-9][0-9]* recovery pixels unreviewed")
+        self.assertRegex(self.cli()[1]["reason"], r"0 proposed and [1-9][0-9]* recovery pixels unreviewed")
         self.write_full([{key: value for key, value in self.field.items() if key != "memory"}])
         self.assertEqual(self.cli()[0], 1)
 
@@ -180,13 +193,13 @@ class RegionProposalTests(RegionProposalFixture):
         np.savez(self.root / "plain.npz", blend=self.blend, scores=self.scores / 2)
         self.plain["layers"] = self.ref("plain.npz")
         evidence(self.root, region.PLAIN_RECORD, self.plain)
-        self.assertIn("Incorrect Plain contextual scores", self.cli("--arm", "plain")[1]["reason"])
+        self.assertIn("Incorrect Model-Only contextual scores", self.cli("--arm", "model_only")[1]["reason"])
         np.savez(self.root / "plain.npz", blend=self.blend, scores=self.scores)
         self.plain["layers"] = self.ref("plain.npz")
         Image.new("RGB", self.raster["size"], (255, 0, 0)).save(self.root / "plain-heatmap.png")
         self.plain["heatmap"] = self.ref("plain-heatmap.png")
         evidence(self.root, region.PLAIN_RECORD, self.plain)
-        self.assertIn("Heatmap pixels differ", self.cli("--arm", "plain")[1]["reason"])
+        self.assertIn("Heatmap pixels differ", self.cli("--arm", "model_only")[1]["reason"])
 
     def test_ties_use_one_based_ranks_and_single_grid_rank_is_preserved(self):
         a = np.array([[1., 1., 5., 100.]])
@@ -279,8 +292,8 @@ class ModelScoreProposalTests(RegionProposalFixture):
         self.assertTrue(mask.all())
         self.assertFalse(recovery.any())
 
-    def test_model_score_plain_and_full_verification(self):
-        code, result = self.cli("--arm", "plain")
+    def test_model_score_model_only_and_full_verification(self):
+        code, result = self.cli("--arm", "model_only")
         self.assertEqual(code, 0, result)
         self.assertGreater(self.recovery.sum(), 0)
         self.write_full([{**self.field, "decision": "trim_and_add"}], excluded=self.mask, added=self.recovery)

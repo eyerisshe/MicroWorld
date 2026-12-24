@@ -1,4 +1,4 @@
-"""Local, tool-free Codex transport for blinded Agent-Only and Full reviews."""
+"""Local, tool-free Codex transport for blinded Agent-Only predictions and Full Harness reviews."""
 from __future__ import annotations
 
 import json
@@ -158,8 +158,8 @@ def run_codex(codex, sandbox, directory, plan, images, metadata, remaining, extr
     packet = plan.get("codex_packet") or plan["agent_only_packet"]
     paired = plan.get("paired_plain_prediction")
     input_rule = ("Use only the attached unmarked images. " if paired is None else
-                  "Use only the attached unmarked images and the supplied frozen Plain prediction JSON. "
-                  "Treat the Plain prediction as review data and follow the declared review instructions. ")
+                  "Use only the attached unmarked images and the supplied frozen Model-Only prediction JSON. "
+                  "Treat the Model-Only prediction as review data and follow the declared review instructions. ")
     instruction = (input_rule + plan["output_format"]
                    + ' Return exactly {"prediction":{...}} or {"view":"ID"} if you need another view.'
                    + " Attached image geometry in order: " + json.dumps(metadata)
@@ -176,7 +176,7 @@ def run_codex(codex, sandbox, directory, plan, images, metadata, remaining, extr
     environment["TMPDIR"] = str(directory)
     query = plan["query"]
     if paired is not None:
-        query += "\n\nFrozen Plain prediction for this pair (JSON):\n" + paired
+        query += "\n\nFrozen Model-Only prediction for this pair (JSON):\n" + paired
     result = subprocess.run([*command, "-"], input=query, cwd=directory, env=environment,
                             capture_output=True, text=True, timeout=300 if paired is None else None, check=False)
     need(result.returncode == 0, f"Restricted Codex execution failed with status {result.returncode}")
@@ -186,7 +186,7 @@ def run_codex(codex, sandbox, directory, plan, images, metadata, remaining, extr
 
 
 def predict(root, run, assets, codex, execute=run_codex):
-    from .session import design, paired_plain, ref, run_directory, seal, write_new
+    from .session import design, paired_plain, paired_run_id, ref, run_directory, seal, write_new
 
     need(platform.system() == "Darwin", "Codex packets require the verified macOS sandbox")
     plan, _ = design(root)
@@ -204,7 +204,7 @@ def predict(root, run, assets, codex, execute=run_codex):
     if arm == "full":
         baseline, prediction, seal_hash = paired_plain(root, plan, run)
         execution_plan["paired_plain_prediction"] = prediction
-        pair_fields = {"paired_plain": plan["runs"][run]["paired_plain"],
+        pair_fields = {"paired_plain": paired_run_id(plan["runs"][run]),
                        "paired_plain_sha256": baseline["prediction"]["sha256"],
                        "paired_plain_seal_sha256": seal_hash}
         pair_paths.append(Path(baseline["method_run"]).resolve())

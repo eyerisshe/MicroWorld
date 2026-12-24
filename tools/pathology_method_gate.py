@@ -887,7 +887,7 @@ def verify_method(root, errors, manifest=None):
     routed=require_task_intake(plan,root)
     if routed['region_proposal_required']:
      from pathology_region_proposal import verify
-     arm='full' if routed['region_proposal_full_review_required'] else 'plain'
+     arm='full' if routed['region_proposal_full_review_required'] else 'model_only'
      verify(root,frozen,DEFAULT_REGISTRY,arm)
  except (GateError,OSError,ValueError,KeyError,TypeError,IndexError,ImportError) as e:errors.append('run_provenance: '+str(e))
 
@@ -932,7 +932,7 @@ def main(argv=None):
   if command=='verify-result':
    q.add_argument('--result',required=True,help='Hash-bound result reference JSON')
    q.add_argument('--worker',required=True,help='Hash-bound worker reference JSON')
-  if command=='verify-region-proposal':q.add_argument('--arm',choices=['plain','full'])
+  if command=='verify-region-proposal':q.add_argument('--arm',choices=['model_only','full','plain'])
   if command=='publish':q.add_argument('--artifact',required=True);q.add_argument('--destination',type=Path,required=True)
  a=p.parse_args(argv)
  try:
@@ -987,7 +987,7 @@ def main(argv=None):
    frozen=read(a.run_dir/'method_plan.frozen.json')
    routed=require_task_intake(frozen['plan'],a.run_dir)
    need(routed['region_proposal_required'],'The frozen intake does not route a region proposal')
-   arm=a.arm or ('full' if routed['region_proposal_full_review_required'] else 'plain')
+   arm=a.arm or ('full' if routed['region_proposal_full_review_required'] else 'model_only')
    result=verify(a.run_dir,frozen,a.registry,arm)
   elif a.command=='assess':result=improvement_summary(a.run_dir,a.registry)
   else:
